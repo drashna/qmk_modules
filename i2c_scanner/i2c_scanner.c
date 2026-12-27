@@ -5,6 +5,8 @@
 #include "community_modules.h"
 #include "eeconfig.h"
 #include "debug.h"
+#include "timer.h"
+#include "wait.h"
 
 ASSERT_COMMUNITY_MODULES_MIN_API_VERSION(1, 1, 3);
 
@@ -38,6 +40,98 @@ void eeconfig_update_i2c_scanner(i2c_scanner_config_t *value) {
 
 EECONFIG_DEBOUNCE_HELPER(i2c_scanner, i2c_scanner);
 
+#if defined(HAPTIC_ENABLE) && defined(HAPTIC_DRV2605L)
+typedef struct {
+    uint32_t run_time;
+    uint16_t elapsed;
+    uint8_t  status;
+    uint8_t  go;
+    bool     write_failed;
+    bool     go_read_failed;
+    bool     status_read_failed;
+    bool     valid;
+} haptic_diagnostics_cache_t;
+
+static void print_haptic_diagnostics(const haptic_diagnostics_cache_t *cache, bool cached) {
+    if (cached) {
+        dprintf("drv diag: cached result\n");
+    }
+
+    if (cache->write_failed) {
+        dprintf("drv diag: write failed\n");
+        return;
+    }
+
+    if (cache->go_read_failed) {
+        dprintf("drv diag: GO read failed\n");
+    }
+
+    dprintf("diag took %u ms, go=%u\n", cache->elapsed, cache->go & 1);
+
+    if (cache->status_read_failed) {
+        dprintf("drv diag: status read failed\n");
+        return;
+    }
+
+    dprintf("drv status: 0x%02X, device id %u%s\n", cache->status, cache->status >> 5,
+            (cache->status >> 5) == 7 ? " (DRV2605L)" : " (unexpected)");
+
+    if (cache->status & (1 << 4)) dprintf("  ILLEGAL_ADDR: illegal address flag\n");
+    if (cache->status & (1 << 3)) dprintf("  DIAG_RESULT: FAILED, check motor, wiring, ERM/LRA setting\n");
+    if (cache->status & (1 << 2)) dprintf("  FB_STS: feedback loop couldn't track the motor\n");
+    if (cache->status & (1 << 1)) dprintf("  OVER_TEMP: chip is overheating\n");
+    if (cache->status & (1 << 0)) dprintf("  OC_DETECT: overcurrent, check for a short\n");
+
+    if (!(cache->status & (1 << 3))) dprintf("  diagnostic passed\n");
+}
+
+/**
+ * @brief Perform haptic diagnostics for the DRV2605L.
+ */
+static void do_haptic_diagnostics(void) {
+    static haptic_diagnostics_cache_t cache;
+    const uint8_t                     addr = 0x5A << 1;
+    uint8_t                           mode = 0x06; // diagnostics mode, standby off
+
+    if (cache.valid && timer_elapsed32(cache.run_time) < 60000) {
+        print_haptic_diagnostics(&cache, true);
+        return;
+    }
+
+    cache = (haptic_diagnostics_cache_t){
+        .run_time = timer_read32(),
+        .go       = 1,
+        .valid    = true,
+    };
+
+    if (i2c_write_register(addr, 0x01, &mode, 1, 100) != I2C_STATUS_SUCCESS ||
+        i2c_write_register(addr, 0x0C, &cache.go, 1, 100) != I2C_STATUS_SUCCESS) {
+        cache.write_failed = true;
+        print_haptic_diagnostics(&cache, false);
+        return;
+    }
+
+    uint16_t start = timer_read();
+    do {
+        wait_ms(10);
+        if (i2c_read_register(addr, 0x0C, &cache.go, 1, 100) != I2C_STATUS_SUCCESS) {
+            cache.go_read_failed = true;
+            break;
+        }
+    } while ((cache.go & 1) && timer_elapsed(start) < 5000);
+
+    cache.elapsed = timer_elapsed(start);
+
+    if (i2c_read_register(addr, 0x00, &cache.status, 1, 100) != I2C_STATUS_SUCCESS) {
+        cache.status_read_failed = true;
+    }
+    print_haptic_diagnostics(&cache, false);
+
+    mode = 0x00; // back to internal trigger
+    i2c_write_register(addr, 0x01, &mode, 1, 100);
+}
+#endif // defined(HAPTIC_ENABLE) && defined(HAPTIC_DRV2605L)
+
 /**
  * @brief Perform a scan for I2C devices.
  */
@@ -56,6 +150,11 @@ static void do_scan(void) {
         if (error == I2C_STATUS_SUCCESS) {
             xprintf("  I2C device found at address 0x%02X\n", address);
             nDevices++;
+#if defined(HAPTIC_ENABLE) && defined(HAPTIC_DRV2605L)
+            if (address == 0x5A) {
+                do_haptic_diagnostics();
+            }
+#endif // defined(HAPTIC_ENABLE) && defined(HAPTIC_DRV2605L)
         } else {
             // xprintf("  Unknown error (%u) at address 0x%02X\n", error, address);
         }
