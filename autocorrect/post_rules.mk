@@ -4,8 +4,9 @@ AUTOCORRECT_AUTO_GENERATE ?= yes
 # Dictionary filenames to search for in VPATH (first match wins).
 AUTOCORRECT_DICT_LIST ?= autocorrection_dict.txt autocorrect_dict.txt
 
-# Resolve once at parse time so recipe execution uses stable values.
-AUTOCORRECT_DICT_SEARCH_PATHS := $(strip $(sort $(VPATH) $(MODULE_PATH_AUTOCORRECT) $(CURDIR)))
+# Resolve once at parse time so recipe execution uses stable values. USER_PATH is
+# not added to VPATH until after community module post_rules.mk files are loaded.
+AUTOCORRECT_DICT_SEARCH_PATHS := $(strip $(sort $(USER_PATH) $(VPATH) $(MODULE_PATH_AUTOCORRECT) $(CURDIR)))
 AUTOCORRECT_DICT_FILE := $(firstword $(foreach p,$(AUTOCORRECT_DICT_SEARCH_PATHS),$(foreach n,$(AUTOCORRECT_DICT_LIST),$(wildcard $(p)/$(n)))))
 AUTOCORRECT_EXISTING_DATA_H := $(firstword $(foreach p,$(AUTOCORRECT_DICT_SEARCH_PATHS),$(wildcard $(p)/autocorrect_data.h)))
 

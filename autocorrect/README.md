@@ -50,6 +50,7 @@ This module can auto-generate `autocorrect_data.h` at compile time via `post_rul
 - Candidate file names are provided by: `AUTOCORRECT_DICT_LIST`
 - First matching file wins
 - Auto-generation can be disabled with: `AUTOCORRECT_AUTO_GENERATE = no`
+- Build configuration reports the resolved dictionary or existing `autocorrect_data.h`
 
 Current defaults:
 
